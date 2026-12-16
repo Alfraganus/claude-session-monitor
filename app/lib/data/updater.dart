@@ -9,7 +9,9 @@ import 'package:flutter/foundation.dart';
 /// installer\build_installer.ps1 beradi. Oddiy `flutter run` da bo'sh, unda yangilanish tekshirilmaydi.
 const appVersion = String.fromEnvironment('APP_VERSION');
 
-const _githubFeed = 'https://api.github.com/repos/Alfraganus/claude-session-monitor/releases/latest';
+/// Oxirgi relizga biriktirilgan fayl. GitHub API emas: u bir manzildan soatiga 60 ta so'rov bilan
+/// cheklangan va tez-tez 403 qaytaradi.
+const _githubFeed = 'https://github.com/Alfraganus/claude-session-monitor/releases/latest/download/latest.json';
 
 /// Yangilanishni mahalliy serverda sinash uchun, faqat yig'ish paytida beriladi.
 const _testFeed = String.fromEnvironment('UPDATE_FEED');
@@ -99,7 +101,7 @@ class Updater extends ValueNotifier<Update?> {
 
 typedef Release = ({String version, Uri url, String sha256});
 
-/// GitHub javobidan installerni topadi. Nazorat yig'indisi yo'q yoki manzili begona bo'lsa, null.
+/// latest.json dan (tuzilishi GitHub API javobi kabi) installerni topadi. Nazorat yig'indisi yo'q yoki manzili begona bo'lsa, null.
 @visibleForTesting
 Release? parseRelease(Object? json, {bool allowAnyHost = false}) {
   if (json is! Map || json['assets'] is! List) return null;

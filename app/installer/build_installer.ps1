@@ -40,11 +40,23 @@ try {
     if (-not $iscc) { throw "Inno Setup 6 topilmadi (winget install JRSoftware.InnoSetup)" }
     & $iscc /Qp "/DAppVersion=$Version" installer\session_monitor.iss; Assert-Ok 'Inno Setup'
 
-    $setup = "$app\installer\Output\SessiyaMonitori-Setup-$Version-x64.exe"
+    $name = "SessiyaMonitori-Setup-$Version-x64.exe"
+    $setup = "$app\installer\Output\$name"
+    # O'rnatilgan ilovalar yangi versiyani shu fayldan biladi (lib\data\updater.dart)
+    $feed = "$app\installer\Output\latest.json"
+    $json = @{
+        tag_name = "v$Version"
+        assets   = @(@{
+            name                 = $name
+            browser_download_url = "https://github.com/$repo/releases/download/v$Version/$name"
+            digest               = 'sha256:' + (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+        })
+    } | ConvertTo-Json -Depth 3
+    [IO.File]::WriteAllText($feed, $json)
     Write-Host "Tayyor: $setup"
 
     if ($Publish) {
-        gh release create "v$Version" $setup --repo $repo --target (git rev-parse HEAD) --title "Sessiya Monitori $Version" --generate-notes
+        gh release create "v$Version" $setup $feed --repo $repo --target (git rev-parse HEAD) --title "Sessiya Monitori $Version" --generate-notes
         Assert-Ok 'gh release'
     }
 }
