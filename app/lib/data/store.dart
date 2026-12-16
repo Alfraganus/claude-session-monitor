@@ -80,6 +80,7 @@ class Store {
           result: busy ? null : t.recap ?? t.reply,
           prompts: t.prompts,
           link: desktopId == null ? null : 'claude://claude.ai/epitaxy/$desktopId',
+          file: log.path,
         ),
       );
     }

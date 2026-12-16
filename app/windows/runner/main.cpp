@@ -9,9 +9,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Faqat bitta nusxa: ilova ochiq bo'lsa, o'sha oynani oldinga chiqaramiz.
   // Oynasi yo'q nusxa yopilayotgan bo'ladi (masalan, yangilanishda), uni 10 soniyagacha kutamiz.
+#ifdef _DEBUG
+  // Ishlab chiqilayotgan nusxa o'rnatilgan ilova bilan yonma-yon ochiladi
+  constexpr wchar_t kMutex[] = L"uz.alfraganus.session_monitor.debug";
+#else
+  constexpr wchar_t kMutex[] = L"uz.alfraganus.session_monitor";
+#endif
   for (int attempt = 0;; ++attempt) {
-    HANDLE mutex =
-        ::CreateMutexW(nullptr, FALSE, L"uz.alfraganus.session_monitor");
+    HANDLE mutex = ::CreateMutexW(nullptr, FALSE, kMutex);
     if (::GetLastError() != ERROR_ALREADY_EXISTS) {
       break;
     }

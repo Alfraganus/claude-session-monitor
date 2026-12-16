@@ -7,6 +7,7 @@ param([switch]$Publish, [string]$Version, [string]$UpdateFeed)
 $ErrorActionPreference = 'Stop'
 $repo = 'Alfraganus/claude-session-monitor'
 $app = Split-Path $PSScriptRoot -Parent
+$ai = "$(Split-Path $app -Parent)\ai"
 Push-Location $app
 try {
     function Assert-Ok([string]$step) { if ($LASTEXITCODE -ne 0) { throw "$step bajarilmadi (kod $LASTEXITCODE)" } }
@@ -23,6 +24,16 @@ try {
         if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw "Joriy commit origin/main bilan bir xil emas, avval push qiling" }
         if (git ls-remote --tags origin "refs/tags/v$Version") { throw "v$Version allaqachon chiqarilgan, pubspec.yaml da versiyani oshiring" }
     }
+
+    $python = "$ai\.venv\Scripts\python.exe"
+    if (-not (Test-Path $python)) { python -m venv "$ai\.venv"; Assert-Ok 'Python muhiti' }
+    & $python -m pip install --quiet --disable-pip-version-check -e "$ai[dev]"; Assert-Ok 'Python paketlari'
+    & $python -m pytest -q "$ai\tests"; Assert-Ok 'AI testlari'
+    & $python -m PyInstaller --noconfirm --clean --log-level ERROR --onedir --noconsole --name session_ai `
+        --hidden-import session_ai.claude_api --hidden-import langchain_anthropic `
+        --icon "$app\windows\runner\resources\app_icon.ico" `
+        --paths $ai --distpath "$ai\dist" --workpath "$ai\build" --specpath "$ai\build" "$ai\run_session_ai.py"
+    Assert-Ok 'PyInstaller'
 
     flutter test; Assert-Ok 'Testlar'
     flutter build windows --release --build-name $Version "--dart-define=APP_VERSION=$Version" "--dart-define=UPDATE_FEED=$UpdateFeed"

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/session.dart';
+import '../data/summarizer.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -11,36 +12,57 @@ import 'widgets.dart';
 /// Sessiyani Claude ilovasida ochadi, u yerda bo'lmasa terminal uchun buyruqni nusxalaydi.
 Future<void> openSession(BuildContext context, Session s) async {
   final messenger = ScaffoldMessenger.of(context);
-  void say(String text) => messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
-
   if (s.link case final link?) {
     try {
       await Process.start('rundll32', ['url.dll,FileProtocolHandler', link]);
     } on ProcessException {
-      say("Claude ilovasini ochib bo'lmadi. U o'rnatilganini tekshiring.");
+      _say(messenger, "Claude ilovasini ochib bo'lmadi. U o'rnatilganini tekshiring.");
     }
     return;
   }
-  await Clipboard.setData(ClipboardData(text: "cd '${s.cwd.replaceAll("'", "''")}'; claude --resume ${s.id}"));
-  say('Buyruq nusxalandi. PowerShell oynasiga joylang.');
+  await copyResumeCommand(context, id: s.id, cwd: s.cwd);
 }
 
+/// Sessiyani terminalda davom ettiradigan buyruqni nusxalaydi.
+Future<void> copyResumeCommand(BuildContext context, {required String id, required String cwd}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await Clipboard.setData(ClipboardData(text: "cd '${cwd.replaceAll("'", "''")}'; claude --resume $id"));
+  _say(messenger, 'Buyruq nusxalandi. PowerShell oynasiga joylang.');
+}
+
+void _say(ScaffoldMessengerState messenger, String text) => messenger
+  ..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
+
 class SessionDetail extends StatelessWidget {
-  const SessionDetail({super.key, required this.session, required this.query, required this.onDone, this.onBack});
+  const SessionDetail({
+    super.key,
+    required this.session,
+    required this.query,
+    required this.summarizer,
+    required this.onSummarize,
+    required this.onDone,
+    this.onBack,
+    this.backLabel = 'Sessiyalar',
+  });
 
   final Session session;
   final String query;
+  final Summarizer summarizer;
+  final VoidCallback onSummarize;
 
   /// Yakunlangan belgisini qo'yadi yoki olib tashlaydi.
   final ValueChanged<bool> onDone;
 
-  /// Tor oynada ro'yxatga qaytaradi.
+  /// Tor oynada ro'yxatga, savol manbasidan kelgan bo'lsa javobga qaytaradi.
   final VoidCallback? onBack;
+  final String backLabel;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: summarizer, builder: (context, _) => _page(context, summarizer.of(session)));
+
+  Widget _page(BuildContext context, SummaryState? summary) {
     final p = Palette.of(context);
     final s = session;
     final side = onBack == null ? 36.0 : 20.0;
@@ -61,7 +83,7 @@ class SessionDetail extends StatelessWidget {
                     child: TextButton.icon(
                       onPressed: onBack,
                       icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                      label: const Text('Sessiyalar'),
+                      label: Text(backLabel),
                     ),
                   ),
                 Text(
@@ -85,8 +107,10 @@ class SessionDetail extends StatelessWidget {
                   children: [
                     if (s.state != SessionState.waiting) _OpenButton(s),
                     if (s.state != SessionState.busy) _DoneButton(done: s.state == SessionState.done, onDone: onDone),
+                    if (summarizer.available && summary == null) _SummaryButton('AI xulosa', onPressed: onSummarize),
                   ],
                 ),
+                if (summary != null) _Section('AI xulosa', child: _AiSummary(s, summary, onRetry: onSummarize, onDone: onDone)),
                 if (s.state == SessionState.busy) _Section('Hozir', child: _Now(s)),
                 if (s.plan != null && s.state != SessionState.answered && s.state != SessionState.done) _Section('Reja', child: _Plan(s.plan!)),
                 if (s.result != null)
@@ -167,6 +191,147 @@ class _Question extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SummaryButton extends StatelessWidget {
+  const _SummaryButton(this.label, {required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    onPressed: onPressed,
+    icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+    label: Text(label),
+  );
+}
+
+/// Xulosa yozilayotgani, natijasi yoki xatosi.
+class _AiSummary extends StatelessWidget {
+  const _AiSummary(this.session, this.state, {required this.onRetry, required this.onDone});
+  final Session session;
+  final SummaryState state;
+  final VoidCallback onRetry;
+  final ValueChanged<bool> onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    const body = TextStyle(fontSize: 15, height: 1.5);
+    final note = TextStyle(fontSize: 13.5, color: p.muted);
+    if (state case SummaryLoading(:final checking)) {
+      return Row(
+        children: [
+          const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(
+              checking ? 'Xulosa suhbat bilan solishtirilyapti' : "Claude suhbatni o'qiyapti, odatda 10-40 soniya",
+              style: body.copyWith(color: p.muted))),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: switch (state) {
+        SummaryLoading() => const [],
+        SummaryFailed(:final message) => [
+          Text(message, style: body),
+          const SizedBox(height: 12),
+          _SummaryButton('Qayta urinish', onPressed: onRetry),
+        ],
+        final SummaryReady ready => [
+          if (!ready.isStale(session)) ...[_Verdict(session, ready, onDone), const SizedBox(height: 16)],
+          Text(ready.summary.asked, style: body),
+          _Points('Bajarildi', ready.summary.done, Icons.check_rounded, p.accent),
+          _Points('Qoldi', ready.summary.left, Icons.circle_outlined, p.muted),
+          const SizedBox(height: 14),
+          if (ready.isStale(session)) ...[
+            Text('Xulosadan keyin suhbat davom etgan.', style: note),
+            const SizedBox(height: 10),
+            _SummaryButton('Yangi xulosa', onPressed: onRetry),
+          ] else
+            Text("AI yozgan, xato bo'lishi mumkin.", style: note),
+        ],
+      },
+    );
+  }
+}
+
+/// AI fikricha ish tugaganmi. Tugagan bo'lsa, foydalanuvchidan tasdiq so'raydi: belgini faqat u qo'yadi.
+class _Verdict extends StatelessWidget {
+  const _Verdict(this.session, this.ready, this.onDone);
+  final Session session;
+  final SummaryReady ready;
+  final ValueChanged<bool> onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final asks = ready.awaiting && session.state != SessionState.done && session.state != SessionState.busy;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: ready.finished ? p.accentSoft : p.canvas, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            ready.finished ? "Ish tugaganga o'xshaydi" : "Ish hali tugamaganga o'xshaydi",
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(ready.reason, style: const TextStyle(fontSize: 15, height: 1.45)),
+          if (asks) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton(onPressed: () => onDone(true), child: const Text('Ha, yakunlandi')),
+                OutlinedButton(onPressed: () => onDone(false), child: const Text("Yo'q, hali bor")),
+              ],
+            ),
+          ] else if (ready.confirmed == false && session.state != SessionState.done) ...[
+            const SizedBox(height: 8),
+            Text("Siz hali tugamagan deb javob bergansiz.", style: TextStyle(fontSize: 13.5, color: p.muted)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Points extends StatelessWidget {
+  const _Points(this.title, this.points, this.icon, this.color);
+  final String title;
+  final List<String> points;
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => points.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              for (final point in points)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(padding: const EdgeInsets.only(top: 3), child: Icon(icon, size: 16, color: color)),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(point, style: const TextStyle(fontSize: 15, height: 1.45))),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
 }
 
 class _Section extends StatelessWidget {

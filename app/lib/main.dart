@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'data/ai_process.dart';
+import 'data/ai_settings.dart';
+import 'data/asker.dart';
 import 'data/done_marks.dart';
 import 'data/store.dart';
+import 'data/summarizer.dart';
 import 'data/updater.dart';
 import 'data/win32.dart';
 import 'ui/home.dart';
@@ -36,6 +40,16 @@ class _AppState extends State<App> {
   final _sessions = watchSessions();
   final _marks = DoneMarks.forUser();
   final _updater = Updater()..start();
+  final _ai = AiProcess(AiSettings.forUser());
+  late final _summarizer = Summarizer(_ai);
+  late final _asker = Asker(_ai);
+
+  @override
+  void initState() {
+    super.initState();
+    _summarizer.load();
+    _ai.settings.addListener(_summarizer.load); // AI hozir yoqilgan bo'lsa, oldingi xulosalar ko'rinsin
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -43,6 +57,6 @@ class _AppState extends State<App> {
     debugShowCheckedModeBanner: false,
     theme: buildTheme(Brightness.light),
     darkTheme: buildTheme(Brightness.dark),
-    home: HomePage(sessions: _sessions, marks: _marks, updater: _updater),
+    home: HomePage(sessions: _sessions, marks: _marks, updater: _updater, summarizer: _summarizer, asker: _asker, ai: _ai),
   );
 }

@@ -5,19 +5,36 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../data/ai_process.dart';
+import '../data/asker.dart';
 import '../data/done_marks.dart';
 import '../data/session.dart';
+import '../data/summarizer.dart';
 import '../data/updater.dart';
 import '../data/win32.dart';
+import 'ai_setup.dart';
+import 'ask_panel.dart';
 import 'session_detail.dart';
 import 'session_list.dart';
 import 'theme.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.sessions, required this.marks, required this.updater});
+  const HomePage({
+    super.key,
+    required this.sessions,
+    required this.marks,
+    required this.updater,
+    required this.summarizer,
+    required this.asker,
+    required this.ai,
+  });
+
   final Stream<List<Session>> sessions;
   final DoneMarks marks;
   final Updater updater;
+  final Summarizer summarizer;
+  final Asker asker;
+  final AiProcess ai;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -33,6 +50,8 @@ class _HomePageState extends State<HomePage> with WindowListener {
   List<Session>? _all;
   String? _selectedId;
   bool _detailOpen = false; // tor oynada ro'yxat o'rniga tafsilot ko'rinadi
+  bool _showAnswer = false; // o'ngda sessiya o'rniga AI javobi turadi
+  bool _fromAnswer = false; // ochiq sessiyaga javob manbasidan o'tilgan
   bool _showAutomated = false;
   bool _pinned = false;
   bool _focused = true;
@@ -119,6 +138,7 @@ class _HomePageState extends State<HomePage> with WindowListener {
       return;
     }
     setState(() => _all = _raw.map(widget.marks.apply).toList());
+    widget.summarizer.answer(s, finished: done);
   }
 
   String get _query => _search.text.trim().toLowerCase();
@@ -130,14 +150,50 @@ class _HomePageState extends State<HomePage> with WindowListener {
   }
 
   Session? _selected(List<Session> visible) =>
-      visible.where((s) => s.id == _selectedId).firstOrNull ?? visible.firstOrNull;
+      (_fromAnswer ? _all! : visible).where((s) => s.id == _selectedId).firstOrNull ?? visible.firstOrNull;
 
   void _move(int delta) {
     final visible = _visible;
     final current = _selected(visible);
     if (current == null) return;
     final i = (visible.indexOf(current) + delta).clamp(0, visible.length - 1);
-    setState(() => _selectedId = visible[i].id);
+    setState(() {
+      _selectedId = visible[i].id;
+      _showAnswer = _fromAnswer = false;
+    });
+  }
+
+  /// AI birinchi marta so'ralganda uni yoqishni taklif qiladi.
+  Future<bool> _aiReady() async => widget.ai.enabled || await showAiSetup(context, widget.ai);
+
+  Future<void> _summarize(Session s) async {
+    if (await _aiReady()) await widget.summarizer.summarize(s);
+  }
+
+  Future<void> _ask() async {
+    final question = _search.text.trim();
+    if (!widget.ai.available || question.isEmpty || !await _aiReady() || !mounted) return;
+    unawaited(widget.asker.ask(question));
+    setState(() {
+      _showAnswer = _detailOpen = true;
+      _fromAnswer = false;
+    });
+  }
+
+  void _closeAnswer() => setState(() => _showAnswer = _detailOpen = false);
+
+  bool _isListed(Source source) => _all!.any((s) => s.id == source.id);
+
+  void _openSource(Source source) {
+    if (_isListed(source)) {
+      setState(() {
+        _selectedId = source.id;
+        _showAnswer = false;
+        _fromAnswer = _detailOpen = true;
+      });
+    } else {
+      copyResumeCommand(context, id: source.id, cwd: source.cwd);
+    }
   }
 
   Future<void> _togglePin() async {
@@ -145,7 +201,15 @@ class _HomePageState extends State<HomePage> with WindowListener {
     setState(() => _pinned = !_pinned);
   }
 
-  void _escape() => setState(() => _detailOpen ? _detailOpen = false : _search.clear());
+  void _escape() => setState(() {
+    if (_showAnswer || _fromAnswer) {
+      _showAnswer = _fromAnswer = _detailOpen = false;
+    } else if (_detailOpen) {
+      _detailOpen = false;
+    } else {
+      _search.clear();
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +228,13 @@ class _HomePageState extends State<HomePage> with WindowListener {
             enabled: _focused,
             child: Column(
               children: [
-                _TitleBar(pinned: _pinned, onPin: _togglePin, update: widget.updater.value, onUpdate: _updateNow),
+                _TitleBar(
+                  pinned: _pinned,
+                  onPin: _togglePin,
+                  update: widget.updater.value,
+                  onUpdate: _updateNow,
+                  onAiSettings: widget.ai.available ? () => showAiSetup(context, widget.ai) : null,
+                ),
                 Expanded(child: _all == null ? const _Loading() : LayoutBuilder(builder: _buildBody)),
               ],
             ),
@@ -186,16 +256,32 @@ class _HomePageState extends State<HomePage> with WindowListener {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Summary(_all!.where((s) => !s.automated)),
-          _SearchField(controller: _search, focusNode: _searchFocus, onChanged: () => setState(() {})),
+          _SearchField(
+            controller: _search,
+            focusNode: _searchFocus,
+            hint: widget.ai.available ? 'Qidirish yoki savol berish' : 'Topshiriqdan qidirish',
+            onChanged: () => setState(() {}),
+            onSubmitted: _ask,
+          ),
+          if (widget.ai.available && _query.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                onPressed: _ask,
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: const Text("Eski suhbatlardan so'rash"),
+              ),
+            ),
           const SizedBox(height: 4),
           Expanded(
             child: SessionList(
               sessions: visible,
               query: _query,
-              selectedId: wide ? selected?.id : null,
+              selectedId: wide && !_showAnswer ? selected?.id : null,
               onSelect: (s) => setState(() {
                 _selectedId = s.id;
                 _detailOpen = true;
+                _showAnswer = _fromAnswer = false;
               }),
               automatedCount: _all!.where((s) => s.automated && s.matches(_query)).length,
               showAutomated: _showAutomated,
@@ -205,13 +291,34 @@ class _HomePageState extends State<HomePage> with WindowListener {
         ],
       ),
     );
-    final detail = selected == null
+    final detail = _showAnswer
+        ? ValueListenableBuilder(
+            valueListenable: widget.asker,
+            builder: (context, state, _) => AskPanel(
+              state: state!,
+              isListed: _isListed,
+              onSource: _openSource,
+              onRetry: _ask,
+              onBack: _closeAnswer,
+            ),
+          )
+        : selected == null
         ? null
         : SessionDetail(
             session: selected,
             query: _query,
+            summarizer: widget.summarizer,
+            onSummarize: () => _summarize(selected),
             onDone: (done) => _setDone(selected, done),
-            onBack: wide ? null : () => setState(() => _detailOpen = false),
+            onBack: _fromAnswer
+                ? () => setState(() {
+                    _showAnswer = true;
+                    _fromAnswer = false;
+                  })
+                : wide
+                ? null
+                : () => setState(() => _detailOpen = false),
+            backLabel: _fromAnswer ? 'Javobga qaytish' : 'Sessiyalar',
           );
 
     if (!wide) {
@@ -274,10 +381,17 @@ class _Summary extends StatelessWidget {
 }
 
 class _SearchField extends StatelessWidget {
-  const _SearchField({required this.controller, required this.focusNode, required this.onChanged});
+  const _SearchField({
+    required this.controller,
+    required this.focusNode,
+    required this.hint,
+    required this.onChanged,
+    required this.onSubmitted,
+  });
   final TextEditingController controller;
   final FocusNode focusNode;
-  final VoidCallback onChanged;
+  final String hint;
+  final VoidCallback onChanged, onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -290,13 +404,14 @@ class _SearchField extends StatelessWidget {
       controller: controller,
       focusNode: focusNode,
       onChanged: (_) => onChanged(),
+      onSubmitted: (_) => onSubmitted(),
       style: const TextStyle(fontSize: 14.5),
       decoration: InputDecoration(
         isDense: true,
         filled: true,
         fillColor: p.panel,
         hoverColor: Colors.transparent,
-        hintText: 'Topshiriqdan qidirish',
+        hintText: hint,
         hintStyle: TextStyle(color: p.muted),
         prefixIcon: Icon(Icons.search_rounded, size: 20, color: p.muted),
         suffixIcon: controller.text.isEmpty
@@ -318,11 +433,18 @@ class _SearchField extends StatelessWidget {
 }
 
 class _TitleBar extends StatelessWidget {
-  const _TitleBar({required this.pinned, required this.onPin, required this.update, required this.onUpdate});
+  const _TitleBar({
+    required this.pinned,
+    required this.onPin,
+    required this.update,
+    required this.onUpdate,
+    required this.onAiSettings,
+  });
   final bool pinned;
   final VoidCallback onPin;
   final Update? update;
   final VoidCallback onUpdate;
+  final VoidCallback? onAiSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -353,6 +475,15 @@ class _TitleBar extends StatelessWidget {
                 icon: const Icon(Icons.download_done_rounded, size: 17),
                 label: const Text('Yangilash'),
               ),
+            ),
+          if (onAiSettings != null)
+            IconButton(
+              tooltip: 'AI sozlamalari',
+              iconSize: 17,
+              visualDensity: VisualDensity.compact,
+              color: p.muted,
+              icon: const Icon(Icons.auto_awesome_outlined),
+              onPressed: onAiSettings,
             ),
           IconButton(
             tooltip: pinned ? "Oyna doim ustda. Bosib o'chiring" : 'Oynani doim ustda ushlash',

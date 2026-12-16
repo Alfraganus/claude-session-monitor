@@ -48,6 +48,7 @@ class Session {
     this.plan,
     this.result,
     this.link,
+    this.file,
   });
 
   final String id;
@@ -70,6 +71,9 @@ class Session {
   /// Claude desktop ilovasidagi sessiya havolasi.
   final String? link;
 
+  /// Suhbat yozuvi (jsonl).
+  final String? file;
+
   Session asDone() => Session(
     id: id,
     title: title,
@@ -82,6 +86,7 @@ class Session {
     plan: plan,
     result: result,
     link: link,
+    file: file,
   );
 
   String get project => baseName(cwd);

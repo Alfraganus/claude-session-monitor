@@ -8,7 +8,7 @@ Administrator huquqi kerak emas. O'chirish: Windows sozlamalari, "Installed apps
 ## Yangi versiya chiqarish
 
 1. `pubspec.yaml` dagi `version` ni oshiring, commit va push qiling (`main`).
-2. `.\installer\build_installer.ps1 -Publish` - test, yig'ish va GitHub Releases'ga chiqarish. Inno Setup 6 va `gh` kerak.
+2. `.\installer\build_installer.ps1 -Publish` - test, yig'ish va GitHub Releases'ga chiqarish. Inno Setup 6, Python 3.12+ va `gh` kerak.
 
 O'rnatilgan ilova ochilganda va har 6 soatda yangi relizni tekshiradi, fonda yuklab oladi va SHA-256 ni solishtiradi.
 Keyin "Yangilash" tugmasi chiqadi. Bosilmasa, ilova yopilganda o'rnatiladi.
@@ -21,6 +21,15 @@ Test: `flutter test`.
 - `lib/ui/` - interfeys. Ranglar `theme.dart` da.
 - Klaviatura: yuqoriga/pastga - sessiya tanlash, Ctrl+F - qidiruv, Esc - tozalash yoki orqaga.
 - Oxirgi 7 kun ko'rinadi, o'zgartirish: `MONITOR_DAYS=30` muhit o'zgaruvchisi.
+
+AI yordamchi (ixtiyoriy, boshida o'chiq): sessiyaga xulosa yozadi, ish rostdan tugaganmi, tekshiradi va eski suhbatlar
+bo'yicha savolga javob beradi. "AI xulosa" birinchi bosilganda qaysi hisobdan ishlashini so'raydi: kompyuterdagi
+Claude Code yoki Anthropic API kaliti. Faqat so'ralganda ishlaydi, shunda suhbat matni Anthropic'ga yuboriladi.
+Kodi [`ai/`](../ai/README.md) da, o'rnatuvchiga tayyor dastur bo'lib qo'shiladi. Manba kodidan ishga tushirish:
+
+```powershell
+flutter run -d windows "--dart-define=AI_DIR=$(Resolve-Path ..\ai)"
+```
 
 Holatlar:
 

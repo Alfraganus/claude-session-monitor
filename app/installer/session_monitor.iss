@@ -54,6 +54,16 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; MSVC runtime: Visual C++ o'rnatilmagan kompyuterda ham ilova ochilsin.
 Source: "vcruntime\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; AI qismi (..\..\ai, PyInstaller bilan yig'ilgan)
+Source: "..\..\ai\dist\session_ai\*"; DestDir: "{app}\session_ai"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; Eski versiyaning kutubxonalari yangisiga aralashmasin
+Type: filesandordirs; Name: "{app}\session_ai"
+
+[UninstallDelete]
+; Qidiruv indeksida suhbatlar matni bor, ilova bilan birga o'chadi
+Type: files; Name: "{%USERPROFILE}\.claude-session-monitor-index.db*"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
