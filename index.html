@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessiyalar</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#eef1f4, #14181d);
+    --card: light-dark(#ffffff, #1e242b);
+    --ink: light-dark(#1a2129, #e6eaee);
+    --muted: light-dark(#5a6673, #98a4b0);
+    --line: light-dark(#d7dde3, #303841);
+    --waiting: light-dark(#a85400, #f5a64a);
+    --busy: light-dark(#1f5fc4, #7db0ff);
+    --free: light-dark(#1d7a4c, #62c793);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; gap: 12px 20px; align-items: center; flex-wrap: wrap; padding: 16px 20px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  #search {
+    flex: 1 1 260px; max-width: 520px; font: inherit; color: inherit; padding: 8px 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  }
+  #offline { color: var(--waiting); font-weight: 600; }
+  main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 0 20px 32px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+
+  section { --c: var(--free); }
+  section[data-state=waiting] { --c: var(--waiting); }
+  section[data-state=busy] { --c: var(--busy); }
+  h2 { display: flex; justify-content: space-between; font-size: 15px; margin: 0 0 10px; padding-bottom: 6px; color: var(--c); border-bottom: 2px solid var(--c); }
+  .empty { color: var(--muted); margin: 0; }
+
+  article { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
+  h3 { font-size: 16px; line-height: 1.3; margin: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-size: 13px; margin: 2px 0 10px; }
+  .meta time { font-variant-numeric: tabular-nums; }
+  .label { display: block; color: var(--muted); font-size: 13px; }
+  article p { margin: 0 0 10px; }
+  .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+  .reason { color: var(--waiting); font-weight: 600; }
+  .steps { display: flex; gap: 3px; margin: 0 0 5px; }
+  .steps i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .steps .completed { background: var(--c); }
+  .steps .in_progress { background: var(--c); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .steps .in_progress { animation: none; opacity: .6; } }
+
+  .foot { display: flex; gap: 16px; align-items: baseline; justify-content: space-between; }
+  a.open { font-weight: 600; color: var(--busy); white-space: nowrap; order: 2; }
+  details { flex: 1; min-width: 0; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  ol { margin: 8px 0 0; padding: 0; list-style: none; }
+  li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; white-space: pre-line; }
+  li time { display: block; color: var(--muted); font-size: 12px; }
+  mark { background: light-dark(#ffe28a, #6b5410); color: inherit; border-radius: 2px; }
+  :focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Claude Code sessiyalari</h1>
+  <input id="search" type="search" placeholder="Qaysi sessiyaga bergandim? Topshiriqdan qidirish" aria-label="Topshiriqlardan qidirish">
+  <span id="offline" role="status" hidden>Aloqa uzildi, qayta ulanmoqda</span>
+</header>
+<main></main>
+
+<script>
+const COLUMNS = [
+  ['waiting', 'Sizni kutyapti', "Javob kutayotgan sessiya yo'q"],
+  ['busy', 'Ishlayapti', "Hozir ishlayotgan sessiya yo'q"],
+  ['free', "Bo'sh", "Bo'sh sessiya yo'q"],
+];
+const main = document.querySelector('main');
+const search = document.querySelector('#search');
+const offline = document.querySelector('#offline');
+const opened = new Set(); // topshiriqlari ochib qo'yilgan kartalar
+let sessions = null;
+
+// Matn doim textNode orqali qo'shiladi: suhbatdagi HTML bajarilmaydi.
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids.filter((k) => k != null));
+  return n;
+}
+
+function highlighted(text, q) {
+  const frag = document.createDocumentFragment();
+  const low = text.toLowerCase();
+  let i = 0;
+  for (let hit; q && (hit = low.indexOf(q, i)) >= 0; i = hit + q.length) {
+    frag.append(text.slice(i, hit), el('mark', {}, text.slice(hit, hit + q.length)));
+  }
+  frag.append(text.slice(i));
+  return frag;
+}
+
+function duration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return s + ' soniya';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' daqiqa';
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} soat ${m % 60} daqiqa` : Math.floor(h / 24) + ' kun';
+}
+
+const clock = (at) => {
+  const d = new Date(at), p = (n) => String(n).padStart(2, '0');
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.toDateString() === new Date().toDateString() ? 'Bugun ' + time : `${p(d.getDate())}.${p(d.getMonth() + 1)} ${time}`;
+};
+
+function card(s, q) {
+  // "Ha", "davom et" kabi qisqa javob topshiriqni anglatmaydi: undan oldingi asl topshiriq ko'rsatiladi
+  const latest = s.prompts.at(-1);
+  const task = s.prompts.findLast((p) => p.text.length >= 25) || latest;
+  const step = s.plan?.find((i) => i.status === 'in_progress');
+  const time = el('time');
+  time.dataset.since = s.since;
+  time.dataset.suffix = s.state === 'busy' ? 'dan beri ishlayapti' : ' oldin';
+
+  const history = el('details', { open: Boolean(q) || opened.has(s.id) },
+    el('summary', {}, `Barcha topshiriqlar (${s.prompts.length})`),
+    el('ol', {}, ...[...s.prompts].reverse()
+      .filter((p) => !q || p.text.toLowerCase().includes(q))
+      .map((p) => el('li', {}, el('time', {}, clock(p.at)), highlighted(p.text, q)))));
+  history.querySelector('summary').addEventListener('click', () => {
+    history.open ? opened.delete(s.id) : opened.add(s.id);
+  });
+
+  return el('article', { id: 's-' + s.id },
+    el('h3', {}, highlighted(s.title, q)),
+    el('div', { className: 'meta' },
+      el('span', { title: s.cwd }, highlighted(s.project, q)), time,
+      s.open ? null : el('span', {}, 'yopilgan')),
+    s.reason && el('p', { className: 'reason' }, s.reason),
+    el('p', { className: 'clamp', title: task.text }, el('span', { className: 'label' }, 'Topshiriq'), task.text),
+    task !== latest ? el('p', { className: 'clamp' }, el('span', { className: 'label' }, 'Oxirgi xabaringiz'), latest.text) : null,
+    s.plan && s.state !== 'free' ? el('p', {},
+      el('span', { className: 'steps' }, ...s.plan.map((i) => el('i', { className: i.status, title: i.text }))),
+      el('span', { className: 'label' }, `${s.plan.filter((i) => i.status === 'completed').length}/${s.plan.length} qadam tayyor`),
+      step?.text) : null,
+    s.activity && el('p', { className: 'clamp' }, el('span', { className: 'label' }, 'Oxirgi amal'), s.activity.text),
+    s.result && el('p', { className: 'clamp', title: s.result }, el('span', { className: 'label' }, 'Natija'), s.result),
+    el('div', { className: 'foot' }, history,
+      s.link && el('a', { className: 'open', href: s.link }, 'Sessiyani ochish')));
+}
+
+function tickTimes() {
+  for (const t of document.querySelectorAll('time[data-since]')) {
+    t.textContent = duration(Date.now() - t.dataset.since) + t.dataset.suffix;
+  }
+}
+
+function render() {
+  if (!sessions) return;
+  const q = search.value.trim().toLowerCase();
+  const shown = sessions.filter((s) => !q
+    || [s.title, s.project, ...s.prompts.map((p) => p.text)].some((x) => x.toLowerCase().includes(q)));
+  // Kartalar qayta chizilganda klaviatura fokusi joyida qolsin
+  const focused = main.contains(document.activeElement) && document.activeElement;
+  const focusKey = focused && `#${focused.closest('article').id} ${focused.tagName}`;
+  main.replaceChildren(...COLUMNS.map(([state, name, empty]) => {
+    const items = shown.filter((s) => s.state === state);
+    const sec = el('section', {},
+      el('h2', {}, el('span', {}, name), el('span', {}, String(items.length))),
+      ...(items.length ? items.map((s) => card(s, q)) : [el('p', { className: 'empty' }, q ? 'Mos sessiya topilmadi' : empty)]));
+    sec.dataset.state = state;
+    return sec;
+  }));
+  if (focusKey) document.querySelector(focusKey)?.focus({ preventScroll: true });
+  const n = (st) => sessions.filter((s) => s.state === st).length;
+  document.title = `${n('waiting')} kutyapti, ${n('busy')} ishlayapti`;
+  tickTimes();
+}
+
+const events = new EventSource('/events');
+let late = false;
+function update() {
+  // Matn belgilab turilganda ekranni almashtirmaymiz, aks holda nusxa olib bo'lmaydi
+  if (String(getSelection())) { late = true; return; }
+  late = false;
+  render();
+}
+events.onmessage = (e) => { sessions = JSON.parse(e.data); update(); };
+events.onopen = () => { offline.hidden = true; };
+events.onerror = () => { offline.hidden = false; };
+search.addEventListener('input', render);
+setInterval(() => { tickTimes(); if (late) update(); }, 1000);
+</script>
+</body>
+</html>
